@@ -12,8 +12,14 @@ export default function Cache() {
       <div className="row"><button className="secondary" onClick={load}>刷新</button></div>
       <div className="panel">
         <table>
-          <thead><tr><th>ID</th><th>键摘要</th><th>产物指纹</th><th>KB</th><th>命中次数</th><th>态</th></tr></thead>
-          <tbody>{list.map((x) => (<tr key={x.id}><td>{x.id}</td><td>{x.key_digest}</td><td>{x.artifact_fp}</td><td>{x.size_kb}</td><td>{x.hits}</td><td>{x.state}</td></tr>))}</tbody>
+          <thead><tr><th>ID</th><th>键摘要</th><th>模块ID</th><th>产物指纹</th><th>KB</th><th>命中次数</th><th>态</th><th>作废标注</th></tr></thead>
+          <tbody>{list.map((x) => (
+            <tr key={x.id}>
+              <td>{x.id}</td><td>{x.key_digest}</td><td>{x.module_id ?? "-"}</td>
+              <td>{x.artifact_fp}</td><td>{x.size_kb}</td><td>{x.hits}</td>
+              <td>{x.state}</td><td>{x.invalidated_scope || "—"}</td>
+            </tr>
+          ))}</tbody>
         </table>
       </div>
     </div>

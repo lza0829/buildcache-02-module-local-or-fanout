@@ -25,11 +25,29 @@ def list_projects() -> list[dict]:
 
 def list_modules(project_id: int) -> list[dict]:
     with db() as conn:
-        return rows(
+        mods = rows(
             conn.execute(
                 "SELECT * FROM modules WHERE project_id=? ORDER BY id", (project_id,)
             ).fetchall()
         )
+        deps = rows(
+            conn.execute(
+                """
+                SELECT d.upstream_module_id, d.downstream_module_id, m.name AS downstream_name
+                FROM module_deps d JOIN modules m ON m.id = d.downstream_module_id
+                WHERE d.project_id=?
+                """,
+                (project_id,),
+            ).fetchall()
+        )
+        down_map: dict[int, list[dict]] = {}
+        for d in deps:
+            down_map.setdefault(d["upstream_module_id"], []).append(
+                {"模块ID": d["downstream_module_id"], "名称": d["downstream_name"]}
+            )
+        for m in mods:
+            m["下游依赖"] = down_map.get(m["id"], [])
+        return mods
 
 
 def list_changes(project_id: int) -> list[dict]:
@@ -92,8 +110,10 @@ def get_policy() -> dict:
 
 
 def set_policy(**kwargs) -> dict:
-    allowed = {"max_entries", "ttl_min", "auto_invalidate", "freeze"}
+    allowed = {"max_entries", "ttl_min", "auto_invalidate", "freeze", "invalidate_boundary"}
     fields = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
+    if "invalidate_boundary" in fields and fields["invalidate_boundary"] not in ("本模", "扇出"):
+        raise ValueError("模块废界只能是 本模 或 扇出")
     if not fields:
         return get_policy()
     sets = ", ".join(f"{k}=?" for k in fields)
@@ -113,14 +133,22 @@ def decide_hit(project_id: int, key_digest: str, force_miss: bool = False) -> di
             return {"结果": "冻结拒裁", "命中": "否", "说明": "策钉冻结中"}
         ent = row(
             conn.execute(
-                "SELECT * FROM cache_entries WHERE project_id=? AND key_digest=? AND state='有效'",
+                "SELECT * FROM cache_entries WHERE project_id=? AND key_digest=? AND state='有效' ORDER BY id DESC LIMIT 1",
                 (project_id, key_digest),
             ).fetchone()
         )
+        # 同键最近一条（任意态）：用于识别墓碑（作废/驱逐）与继承模块归属。
+        latest = row(
+            conn.execute(
+                "SELECT * FROM cache_entries WHERE project_id=? AND key_digest=? ORDER BY id DESC LIMIT 1",
+                (project_id, key_digest),
+            ).fetchone()
+        )
+        tombstone = bool(latest) and not bool(ent)
         hit = bool(ent) and not force_miss
         cur = conn.execute(
-            "INSERT INTO jobs(project_id, change_id, kind, state, cache_hit, at) VALUES (?,?,?,?,?,?)",
-            (project_id, None, "命中判", "完成", "是" if hit else "否", now()),
+            "INSERT INTO jobs(project_id, change_id, kind, state, cache_hit, target_key, at) VALUES (?,?,?,?,?,?,?)",
+            (project_id, None, "命中判", "完成", "是" if hit else "否", key_digest, now()),
         )
         jid = cur.lastrowid
         if hit:
@@ -144,48 +172,34 @@ def decide_hit(project_id: int, key_digest: str, force_miss: bool = False) -> di
                     conn.execute(
                         "UPDATE cache_entries SET state='驱逐' WHERE id=?", (oldest["id"],)
                     )
+            # 同键重裁落新格：继承旧格的模块归属，保证后续作废边界仍能按模块命中它。
+            inherited_module = latest["module_id"] if latest else None
             conn.execute(
-                "INSERT INTO cache_entries(project_id, key_digest, artifact_fp, size_kb, hits, state, at) VALUES (?,?,?,?,0,'有效',?)",
-                (project_id, key_digest, fp, size, now()),
+                "INSERT INTO cache_entries(project_id, key_digest, artifact_fp, size_kb, hits, state, at, module_id, invalidated_scope) "
+                "VALUES (?,?,?,?,0,'有效',?,?, '')",
+                (project_id, key_digest, fp, size, now(), inherited_module),
             )
             conn.execute(
                 "INSERT INTO artifacts(project_id, job_id, name, fingerprint, size_kb, at) VALUES (?,?,?,?,?,?)",
                 (project_id, jid, f"out-{jid}.o", fp, size, now()),
             )
-            detail = f"未命中落缓存 {key_digest}"
+            if tombstone:
+                detail = f"未命中落缓存 {key_digest}（旧格为{latest['state']}墓碑，新格复燃，非旧格复活）"
+            else:
+                detail = f"未命中落缓存 {key_digest}"
         conn.execute(
             "INSERT INTO events(project_id, kind, detail, at) VALUES (?,?,?,?)",
             (project_id, "命中判", detail, now()),
         )
-        return {
+        result = {
             "结果": "完成",
             "命中": "是" if hit else "否",
             "任务ID": jid,
             "说明": detail,
         }
-
-
-def invalidate(project_id: int, entry_id: int | None = None, key_digest: str | None = None) -> dict:
-    with db() as conn:
-        if entry_id:
-            conn.execute(
-                "UPDATE cache_entries SET state='作废' WHERE id=? AND project_id=?",
-                (entry_id, project_id),
-            )
-            target = f"id={entry_id}"
-        elif key_digest:
-            conn.execute(
-                "UPDATE cache_entries SET state='作废' WHERE key_digest=? AND project_id=? AND state='有效'",
-                (key_digest, project_id),
-            )
-            target = key_digest
-        else:
-            return {"结果": "失败", "说明": "缺目标"}
-        conn.execute(
-            "INSERT INTO events(project_id, kind, detail, at) VALUES (?,?,?,?)",
-            (project_id, "作废", target, now()),
-        )
-        return {"结果": "完成", "目标": target}
+        if tombstone:
+            result["墓碑提示"] = f"键 {key_digest} 旧格处于{latest['state']}态；本次裁决写入全新有效格，旧墓碑保持不变"
+        return result
 
 
 def start_half(project_id: int, target: str) -> dict:

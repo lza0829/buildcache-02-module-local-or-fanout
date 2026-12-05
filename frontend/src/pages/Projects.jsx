@@ -28,8 +28,13 @@ export default function Projects() {
       )}
       <div className="panel">
         <table>
-          <thead><tr><th>ID</th><th>模块</th><th>路径</th></tr></thead>
-          <tbody>{mods.map((m) => (<tr key={m.id}><td>{m.id}</td><td>{m.name}</td><td>{m.path}</td></tr>))}</tbody>
+          <thead><tr><th>ID</th><th>模块</th><th>路径</th><th>下游依赖（谁依赖我）</th></tr></thead>
+          <tbody>{mods.map((m) => (
+            <tr key={m.id}>
+              <td>{m.id}</td><td>{m.name}</td><td>{m.path}</td>
+              <td>{(m.下游依赖 || []).map((d) => d.名称).join("、") || "—（孤叶）"}</td>
+            </tr>
+          ))}</tbody>
         </table>
       </div>
     </div>

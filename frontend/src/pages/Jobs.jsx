@@ -12,8 +12,10 @@ export default function Jobs() {
       <div className="row"><button className="secondary" onClick={load}>刷新</button></div>
       <div className="panel">
         <table>
-          <thead><tr><th>ID</th><th>种类</th><th>态</th><th>缓存命中</th><th>时间</th></tr></thead>
-          <tbody>{list.map((x) => (<tr key={x.id}><td>{x.id}</td><td>{x.kind}</td><td>{x.state}</td><td>{x.cache_hit}</td><td>{x.at}</td></tr>))}</tbody>
+          <thead><tr><th>ID</th><th>种类</th><th>态</th><th>缓存命中</th><th>目标键</th><th>时间</th></tr></thead>
+          <tbody>{list.map((x) => (
+            <tr key={x.id}><td>{x.id}</td><td>{x.kind}</td><td>{x.state}</td><td>{x.cache_hit}</td><td>{x.target_key || "—"}</td><td>{x.at}</td></tr>
+          ))}</tbody>
         </table>
       </div>
     </div>

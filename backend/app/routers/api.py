@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from app.services import build as S
+from app.services import boundary as B
 
 router = APIRouter()
 
@@ -18,10 +19,14 @@ class HitIn(BaseModel):
     强制未命中: bool = False
 
 
-class InvalidateIn(BaseModel):
+class InvalidatePrepareIn(BaseModel):
     工程ID: int = 1
-    条目ID: int | None = None
+    路径: str | None = None
     键摘要: str | None = None
+
+
+class InvalidateConfirmIn(BaseModel):
+    草稿ID: int
 
 
 class PolicyIn(BaseModel):
@@ -29,6 +34,7 @@ class PolicyIn(BaseModel):
     TTL分钟: int | None = None
     自动作废: str | None = None
     冻结: str | None = None
+    模块废界: str | None = None
 
 
 class HalfStartIn(BaseModel):
@@ -98,12 +104,16 @@ def policy_get():
 
 @router.post("/策钉页")
 def policy_set(body: PolicyIn):
-    return S.set_policy(
-        max_entries=body.上限条数,
-        ttl_min=body.TTL分钟,
-        auto_invalidate=body.自动作废,
-        freeze=body.冻结,
-    )  # keys map inside service
+    try:
+        return S.set_policy(
+            max_entries=body.上限条数,
+            ttl_min=body.TTL分钟,
+            auto_invalidate=body.自动作废,
+            freeze=body.冻结,
+            invalidate_boundary=body.模块废界,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/命中判")
@@ -111,9 +121,29 @@ def hit(body: HitIn):
     return S.decide_hit(body.工程ID, body.键摘要, body.强制未命中)
 
 
-@router.post("/作废手")
-def inv(body: InvalidateIn):
-    return S.invalidate(body.工程ID, body.条目ID, body.键摘要)
+@router.post("/作废手/预览")
+def invalidate_preview(body: InvalidatePrepareIn):
+    return B.preview(body.工程ID, body.路径, body.键摘要)
+
+
+@router.post("/作废手/起")
+def invalidate_prepare(body: InvalidatePrepareIn):
+    return B.prepare(body.工程ID, body.路径, body.键摘要)
+
+
+@router.post("/作废手/认")
+def invalidate_confirm(body: InvalidateConfirmIn):
+    return B.confirm(body.草稿ID)
+
+
+@router.post("/作废手/撤")
+def invalidate_cancel(body: InvalidateConfirmIn):
+    return B.cancel(body.草稿ID)
+
+
+@router.get("/作废手/草稿")
+def invalidate_drafts(工程ID: int = 1):
+    return {"列表": B.list_drafts(工程ID)}
 
 
 @router.get("/半编途")

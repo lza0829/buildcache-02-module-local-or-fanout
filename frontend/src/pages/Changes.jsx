@@ -3,8 +3,8 @@ import { api } from "../api";
 
 export default function Changes() {
   const [list, setList] = useState([]);
-  const [path, setPath] = useState("src/core/a.c");
-  const [digest, setDigest] = useState("dig-core-new");
+  const [path, setPath] = useState("src/core/x.c");
+  const [digest, setDigest] = useState("dig-core-x-1");
   const [msg, setMsg] = useState("");
   const load = async () => setList((await api.changes(1)).列表 || []);
   useEffect(() => { load().catch(console.error); }, []);
